@@ -86,7 +86,11 @@ def is_repository(repo: PathLike) -> bool:
 
 
 def default_branch(repo: PathLike) -> str:
-    """The branch a checkout resolves to, preferring origin's default."""
+    """The branch a checkout resolves to, preferring origin's default.
+
+    ``symbolic-ref`` rather than ``rev-parse --abbrev-ref`` on purpose: a branch
+    that has no commits yet is still a branch, and only ``symbolic-ref`` names it.
+    """
     try:
         ref = run_git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").strip()
         if ref:
@@ -94,12 +98,38 @@ def default_branch(repo: PathLike) -> str:
     except GitError:
         pass
     try:
-        ref = run_git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
-        if ref and ref != "HEAD":
+        ref = run_git(repo, "symbolic-ref", "--short", "HEAD").strip()
+        if ref:
             return ref
     except GitError:
         pass
     return "main"
+
+
+def resolve_ref(repo: PathLike, *candidates: str) -> str | None:
+    """The first of *candidates* that names a commit, or ``None``.
+
+    A repository with no commits has a branch name but nothing behind it, so
+    every candidate fails and the caller has an empty history to report rather
+    than a git error to show.
+    """
+    for ref in candidates:
+        if not ref:
+            continue
+        try:
+            run_git(repo, "rev-parse", "--verify", "--quiet", ref + "^{commit}")
+        except GitError:
+            continue
+        return ref
+    return None
+
+
+def checked_out_branch(repo: PathLike) -> str:
+    """The checked-out branch name, or ``HEAD`` when the checkout is detached."""
+    try:
+        return run_git(repo, "symbolic-ref", "--short", "HEAD").strip() or "HEAD"
+    except GitError:
+        return "HEAD"
 
 
 def _origin_url(repo: PathLike) -> str:

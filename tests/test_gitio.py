@@ -15,6 +15,7 @@ from sanad.gitio import (
     owner_login,
     read_commits,
     repo_name,
+    resolve_ref,
 )
 
 TEST_NAME = "Test Author"
@@ -120,6 +121,30 @@ class RepositoryTests(unittest.TestCase):
 
         backlog = branches_not_merged(self.repo, "main")
         self.assertIn("feature/remote-work", [branch.name for branch in backlog])
+
+
+class RepositoryWithoutCommitsTests(unittest.TestCase):
+    """A repository git has just created has a branch name but no commit to name."""
+
+    def test_the_branch_name_survives_an_unborn_head(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git(repo, "init", "-q", "-b", "trunk")
+            self.assertTrue(is_repository(repo))
+            self.assertEqual(default_branch(repo), "trunk")
+
+    def test_no_candidate_names_a_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git(repo, "init", "-q", "-b", "trunk")
+            self.assertIsNone(resolve_ref(repo, "trunk", "origin/trunk", "HEAD"))
+
+    def test_a_commit_makes_the_branch_resolvable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git(repo, "init", "-q", "-b", "main")
+            commit(repo, "Youssef Hassan", "yhsn50505@gmail.com", "first", "2026-12-01T10:00:00+02:00")
+            self.assertEqual(resolve_ref(repo, "main", "HEAD"), "main")
 
 
 if __name__ == "__main__":

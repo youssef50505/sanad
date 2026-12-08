@@ -17,13 +17,17 @@ from .config import (
     load_allowed_emails,
 )
 from .gitio import (
+    BranchState,
+    Commit,
     GitError,
     branches_not_merged,
+    checked_out_branch,
     default_branch,
     is_repository,
     owner_login,
     read_commits,
     repo_name,
+    resolve_ref,
 )
 from .render import json_report, terminal_report
 from .server import make_server
@@ -40,8 +44,16 @@ def collect(repo: Path, allowed_emails: Sequence[str]) -> Report:
     if not is_repository(repo):
         raise GitError("%s is not a git repository" % repo)
     base = default_branch(repo)
-    commits = read_commits(repo, base)
-    branches = branches_not_merged(repo, base)
+    # A branch that exists on origin but not in this checkout, or a detached
+    # HEAD, still has a history to read; a repository with no commits has none.
+    ref = resolve_ref(repo, base, "origin/" + base, "HEAD")
+    commits: list[Commit] = []
+    branches: list[BranchState] = []
+    if ref is not None:
+        commits = read_commits(repo, ref)
+        branches = branches_not_merged(repo, ref)
+        if ref == "HEAD":
+            base = checked_out_branch(repo)
     return build_report(
         commits=commits,
         branches=branches,

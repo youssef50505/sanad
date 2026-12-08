@@ -18,6 +18,14 @@ from tests.test_analyze import commit as make_commit
 from tests.test_gitio import commit, git
 
 
+def run_cli(*args):
+    """Run the command line in process and capture what it printed."""
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = main(list(args))
+    return code, out.getvalue(), err.getvalue()
+
+
 class CommandLineTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -31,10 +39,7 @@ class CommandLineTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_cli(self, *args):
-        out, err = io.StringIO(), io.StringIO()
-        with redirect_stdout(out), redirect_stderr(err):
-            code = main(list(args))
-        return code, out.getvalue(), err.getvalue()
+        return run_cli(*args)
 
     def test_audit_prints_a_report(self):
         code, out, _ = self.run_cli(
@@ -262,6 +267,37 @@ class ValidationTests(unittest.TestCase):
                 "serve", "--repo", str(self.repo), "--host", "0.0.0.0", "--port", str(port)
             )
         self.assertIn("not a loopback address", err)
+
+class RepositoryWithoutCommitsTests(unittest.TestCase):
+    """A fresh `git init` has no commits, and that is a report rather than an error."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.tmp.name)
+        git(self.repo, "init", "-q", "-b", "main")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_audit_reports_zero_commits(self):
+        code, out, err = run_cli("audit", "--repo", str(self.repo))
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        self.assertIn("branch main", out)
+        self.assertIn("counted                 0  (0.0%)", out)
+
+    def test_audit_json_reports_zero_commits(self):
+        code, out, _ = run_cli("audit", "--repo", str(self.repo), "--json")
+        self.assertEqual(code, 0)
+        payload = json.loads(out)
+        self.assertEqual(payload["commits"]["total"], 0)
+        self.assertEqual(payload["default_branch"], "main")
+        self.assertEqual(payload["identities"], [])
+
+    def test_check_passes_on_a_repository_with_no_commits(self):
+        code, out, err = run_cli("check", "--repo", str(self.repo))
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("sanad check: ok", out)
 
 
 if __name__ == "__main__":

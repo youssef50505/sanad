@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sanad"
-version = "1.1.0"
+version = "1.1.1"
 description = "Audit a git repository: which commits count on a GitHub contribution graph, who authored the rest, and what is stranded on unmerged branches."
 readme = "README.md"
 requires-python = ">=3.10"

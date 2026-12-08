@@ -146,8 +146,8 @@ that needs a deployment. Two supported paths, both with the exact commands.
 ### Container
 
 ```sh
-docker build -t sanad:1.1.0 .
-docker run --rm -p 8765:8765 -v /path/to/repo:/repo:ro sanad:1.1.0
+docker build -t sanad:1.1.1 .
+docker run --rm -p 8765:8765 -v /path/to/repo:/repo:ro sanad:1.1.1
 ```
 
 The image installs the package with `pip install .`, runs as uid 10001, reads
@@ -199,7 +199,7 @@ Everything else is reported as `will not count`. A noreply address that carries 
 ## Development
 
 ```
-make test       # the suite: 90 tests, no network, temporary repositories
+make test       # the suite: 96 tests, no network, temporary repositories
 make lint       # ruff over the package and the tests
 make coverage   # the suite under coverage, failing under 90%
 make verify     # lint, format check and coverage
@@ -227,6 +227,11 @@ tests/
   test_render.py    escaping, empty repositories, the JSON shape
   test_server.py    routes, headers, the report cache
 ```
+
+## Changes in 1.1.1
+
+- A repository with no commits yet is now an empty report with exit code `0`, instead of `fatal: ambiguous argument 'main'`. The default branch name comes from `symbolic-ref`, which names a branch that has nothing behind it yet, and the report shows zero commits, zero identities and an empty calendar.
+- When the default branch is not in the checkout, the history is read from `origin/<branch>` or from `HEAD`, so a renamed branch or a detached HEAD is audited instead of refused, and the header names the branch that was actually read.
 
 ## Changes in 1.1.0
 
