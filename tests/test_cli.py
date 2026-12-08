@@ -17,27 +17,8 @@ from sanad.render import SPARK, json_report, page, sparkline, terminal_report
 from tests.test_analyze import commit as make_commit
 
 
-def git(repo: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True).stdout
-
-
-def commit(repo: Path, name: str, email: str, message: str, when: str) -> None:
-    env = os.environ.copy()
-    env.update(
-        {
-            "GIT_AUTHOR_NAME": name,
-            "GIT_AUTHOR_EMAIL": email,
-            "GIT_AUTHOR_DATE": when,
-            "GIT_COMMITTER_NAME": name,
-            "GIT_COMMITTER_EMAIL": email,
-            "GIT_COMMITTER_DATE": when,
-            "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_CONFIG_SYSTEM": os.devnull,
-        }
-    )
-    subprocess.run(
-        ["git", "-C", str(repo), "commit", "--allow-empty", "-m", message], env=env, check=True, capture_output=True
-    )
+# The repository fixtures live with the git tests so both suites share one identity helper.
+from tests.test_gitio import commit, git  # noqa: E402
 
 
 class CommandLineTests(unittest.TestCase):

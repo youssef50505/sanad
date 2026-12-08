@@ -18,24 +18,42 @@ from sanad.gitio import (
 )
 
 
+TEST_NAME = "Test Author"
+TEST_EMAIL = "test@example.com"
+
+
+def git_env(**overrides: str) -> dict:
+    """Isolate git from this machine's config and give it a fixed identity."""
+    env = os.environ.copy()
+    env.update(
+        {
+            "GIT_AUTHOR_NAME": TEST_NAME,
+            "GIT_AUTHOR_EMAIL": TEST_EMAIL,
+            "GIT_COMMITTER_NAME": TEST_NAME,
+            "GIT_COMMITTER_EMAIL": TEST_EMAIL,
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_SYSTEM": os.devnull,
+        }
+    )
+    env.update(overrides)
+    return env
+
+
 def git(repo: Path, *args: str) -> str:
-    proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True)
+    proc = subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True, text=True, check=True, env=git_env()
+    )
     return proc.stdout
 
 
 def commit(repo: Path, name: str, email: str, message: str, when: str) -> None:
-    env = os.environ.copy()
-    env.update(
-        {
-            "GIT_AUTHOR_NAME": name,
-            "GIT_AUTHOR_EMAIL": email,
-            "GIT_AUTHOR_DATE": when,
-            "GIT_COMMITTER_NAME": name,
-            "GIT_COMMITTER_EMAIL": email,
-            "GIT_COMMITTER_DATE": when,
-            "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_CONFIG_SYSTEM": os.devnull,
-        }
+    env = git_env(
+        GIT_AUTHOR_NAME=name,
+        GIT_AUTHOR_EMAIL=email,
+        GIT_AUTHOR_DATE=when,
+        GIT_COMMITTER_NAME=name,
+        GIT_COMMITTER_EMAIL=email,
+        GIT_COMMITTER_DATE=when,
     )
     subprocess.run(
         ["git", "-C", str(repo), "commit", "--allow-empty", "-m", message],
