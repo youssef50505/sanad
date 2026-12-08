@@ -7,7 +7,7 @@ name = "sanad"
 version = "1.0.0"
 description = "Audit a git repository: which commits count on a GitHub contribution graph, who authored the rest, and what is stranded on unmerged branches."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "Youssef Hassan" }]
 keywords = ["git", "github", "contributions", "audit", "developer-tools", "cli"]
@@ -17,10 +17,10 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Software Development :: Quality Assurance",
     "Topic :: Software Development :: Version Control :: Git",
 ]

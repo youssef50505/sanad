@@ -4,11 +4,11 @@ Audit a git repository against a GitHub contribution graph: which commits count,
 
 [![ci](https://github.com/youssef50505/sanad/actions/workflows/ci.yml/badge.svg)](https://github.com/youssef50505/sanad/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![python](https://img.shields.io/badge/python-3.9%20to%203.12-3776ab)](pyproject.toml)
+[![python](https://img.shields.io/badge/python-3.10%20to%203.13-3776ab)](pyproject.toml)
 
 A commit reaches a contribution graph only when GitHub can tie its author email to the account and the commit sits on the default branch of a repository that counts. Everything else still shows in `git log`, so a repository can carry thousands of commits while the graph stays quiet. sanad reads the history locally and shows the difference in one screen.
 
-No dependencies. Python 3.9 or newer and the `git` binary.
+No dependencies. Python 3.10 or newer and the `git` binary.
 
 ## What it reports
 
