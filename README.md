@@ -2,6 +2,7 @@
 
 Audit a git repository against a GitHub contribution graph: which commits count, who authored the rest, and what is stranded on unmerged branches.
 
+[![ci](https://github.com/youssef50505/sanad/actions/workflows/ci.yml/badge.svg)](https://github.com/youssef50505/sanad/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![python](https://img.shields.io/badge/python-3.10%20to%203.13-3776ab)](pyproject.toml)
 
@@ -236,7 +237,7 @@ tests/
 - `--top`, `--port`, `--refresh` and the limits reject impossible values, a port already in use is reported instead of raised, and a non-loopback `--host` warns.
 - Every page escapes the repository, author and branch names it prints; responses carry security headers and support `HEAD`; a hung git command times out instead of hanging the server.
 - Ruff clean under a pinned ruleset, coverage 84% to 93%, `Dockerfile`, `Makefile`, `.env.example` and this deployment section added.
-- The GitHub Actions workflow is removed: this account keeps Actions off, so the suite runs with `make test`.
+- CI now runs the suite on Python 3.10 to 3.13, lints with the pinned ruff, and audits its own history with `sanad check`. The repository is public, so the minutes are free.
 
 ## License
 
