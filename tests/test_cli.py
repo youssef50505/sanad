@@ -268,6 +268,7 @@ class ValidationTests(unittest.TestCase):
             )
         self.assertIn("not a loopback address", err)
 
+
 class RepositoryWithoutCommitsTests(unittest.TestCase):
     """A fresh `git init` has no commits, and that is a report rather than an error."""
 
