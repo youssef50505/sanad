@@ -17,7 +17,6 @@ from sanad.gitio import (
     repo_name,
 )
 
-
 TEST_NAME = "Test Author"
 TEST_EMAIL = "test@example.com"
 

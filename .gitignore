@@ -4,5 +4,10 @@ __pycache__/
 build/
 dist/
 .venv/
-.venv*/
-.sanad-cache/
+venv/
+.coverage
+.coverage.*
+htmlcov/
+.env
+.pytest_cache/
+.ruff_cache/

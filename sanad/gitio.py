@@ -8,20 +8,23 @@ from __future__ import annotations
 
 import re
 import subprocess
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple, Union
 
-PathLike = Union[str, Path]
+PathLike = str | Path
+
+#: Seconds before a single git command is treated as hung.
+DEFAULT_TIMEOUT = 120.0
 
 FIELD = "\x1f"
 RECORD = "\x1e"
+REF_FIELD = "\t"
 
-_LOG_FORMAT = (
-    "%H" + FIELD + "%an" + FIELD + "%ae" + FIELD + "%aI" + FIELD + "%s" + RECORD
-)
+_LOG_FORMAT = "%H" + FIELD + "%an" + FIELD + "%ae" + FIELD + "%aI" + FIELD + "%s" + RECORD
+_REF_FORMAT = "%(refname)" + REF_FIELD + "%(committerdate:iso-strict)"
 
 _ORIGIN_RE = re.compile(r"github\.com[:/]+([^/\s]+)/", re.IGNORECASE)
 
@@ -46,15 +49,27 @@ class BranchState:
     last_committed_at: datetime
 
 
-def run_git(repo: PathLike, *args: str) -> str:
-    """Run a git command inside *repo* and return its stdout."""
-    proc = subprocess.run(
-        ["git", "-C", str(repo), *args],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+def run_git(repo: PathLike, *args: str, timeout: float = DEFAULT_TIMEOUT) -> str:
+    """Run a git command inside *repo* and return its stdout.
+
+    A hung command raises :class:`GitError` instead of blocking the caller for
+    ever, which matters for the dashboard: one wedged git process should not take
+    the server down with it.
+    """
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        raise GitError("the git binary is not installed or not on PATH") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise GitError("git %s did not finish in %.0fs" % (" ".join(args), timeout)) from exc
     if proc.returncode != 0:
         message = (proc.stderr or proc.stdout).strip() or "git %s failed" % " ".join(args)
         raise GitError(message)
@@ -87,37 +102,38 @@ def default_branch(repo: PathLike) -> str:
     return "main"
 
 
+def _origin_url(repo: PathLike) -> str:
+    try:
+        return run_git(repo, "remote", "get-url", "origin").strip()
+    except GitError:
+        return ""
+
+
 def repo_name(repo: PathLike) -> str:
     """owner/name when the origin remote points at GitHub, else the folder name."""
-    try:
-        url = run_git(repo, "remote", "get-url", "origin").strip()
-    except GitError:
-        url = ""
+    url = _origin_url(repo).rstrip("/")
     match = _ORIGIN_RE.search(url)
     if match:
         owner = match.group(1)
         name = re.sub(r"\.git$", "", url.rsplit("/", 1)[-1].rsplit(":", 1)[-1])
-        return "%s/%s" % (owner, name)
+        if name:
+            return "%s/%s" % (owner, name)
     return Path(str(repo)).resolve().name
 
 
-def owner_login(repo: PathLike) -> Optional[str]:
+def owner_login(repo: PathLike) -> str | None:
     """The GitHub login in the origin remote, when there is one."""
-    try:
-        url = run_git(repo, "remote", "get-url", "origin").strip()
-    except GitError:
-        return None
-    match = _ORIGIN_RE.search(url)
+    match = _ORIGIN_RE.search(_origin_url(repo))
     return match.group(1) if match else None
 
 
-def read_commits(repo: PathLike, ref: str = "HEAD", limit: Optional[int] = None) -> List[Commit]:
+def read_commits(repo: PathLike, ref: str = "HEAD", limit: int | None = None) -> list[Commit]:
     """Every commit reachable from *ref*, newest first."""
     args = ["log", "--no-color", "--format=" + _LOG_FORMAT]
     if limit is not None:
         args.append("-n%d" % limit)
     args.append(ref)
-    commits: List[Commit] = []
+    commits: list[Commit] = []
     for record in run_git(repo, *args).split(RECORD):
         record = record.strip("\n")
         if not record:
@@ -138,27 +154,26 @@ def read_commits(repo: PathLike, ref: str = "HEAD", limit: Optional[int] = None)
     return commits
 
 
-def _branch_state(repo: PathLike, base: str, name: str, ref: str) -> Optional[BranchState]:
-    ahead_text = run_git(repo, "rev-list", "--count", "%s..%s" % (base, ref)).strip()
-    ahead = int(ahead_text or 0)
-    if ahead == 0:
-        return None
-    iso = run_git(repo, "log", "-1", "--format=%aI", ref).strip()
-    return BranchState(name=name, ahead=ahead, last_committed_at=datetime.fromisoformat(iso))
+def _candidate_branches(repo: PathLike, base: str) -> list[tuple[str, str, datetime]]:
+    """(display name, ref, tip date) for every branch except the base.
 
-
-def _candidate_branches(repo: PathLike, base: str) -> List[Tuple[str, str]]:
-    """(display name, ref) for every branch except the base, local and origin's."""
-    out = run_git(repo, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")
-    candidates = {}
+    The tip date comes from the same ``for-each-ref`` call that lists the refs, so
+    auditing a repository with hundreds of branches no longer starts one ``git
+    log`` per branch.
+    """
+    out = run_git(repo, "for-each-ref", "--format=" + _REF_FORMAT, "refs/heads", "refs/remotes")
+    candidates: dict[str, tuple[str, datetime]] = {}
     for line in out.splitlines():
-        ref = line.strip()
+        if not line.strip():
+            continue
+        ref, _, stamp = line.partition(REF_FIELD)
+        ref = ref.strip()
         if not ref:
             continue
         if ref.startswith("refs/heads/"):
-            name = ref[len("refs/heads/"):]
+            name = ref[len("refs/heads/") :]
         elif ref.startswith("refs/remotes/"):
-            remote_path = ref[len("refs/remotes/"):]
+            remote_path = ref[len("refs/remotes/") :]
             if "/" not in remote_path:
                 continue
             remote, name = remote_path.split("/", 1)
@@ -168,23 +183,33 @@ def _candidate_branches(repo: PathLike, base: str) -> List[Tuple[str, str]]:
             continue
         if name == base:
             continue
-        candidates.setdefault(name, ref)
-    return sorted(candidates.items())
+        try:
+            tip = datetime.fromisoformat(stamp.strip())
+        except ValueError:
+            continue
+        candidates.setdefault(name, (ref, tip))
+    return sorted((name, ref, tip) for name, (ref, tip) in candidates.items())
 
 
-def branches_not_merged(
-    repo: PathLike, base: str, workers: int = 8
-) -> List[BranchState]:
+def _branch_state(repo: PathLike, base: str, name: str, ref: str, tip: datetime) -> BranchState | None:
+    ahead_text = run_git(repo, "rev-list", "--count", "%s..%s" % (base, ref)).strip()
+    ahead = int(ahead_text or 0)
+    if ahead == 0:
+        return None
+    return BranchState(name=name, ahead=ahead, last_committed_at=tip)
+
+
+def branches_not_merged(repo: PathLike, base: str, workers: int = 8) -> list[BranchState]:
     """Branches, local or on origin, that carry commits the base branch does not have."""
     candidates = _candidate_branches(repo, base)
     if not candidates:
         return []
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        states = list(pool.map(lambda pair: _branch_state(repo, base, pair[0], pair[1]), candidates))
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        states = list(pool.map(lambda item: _branch_state(repo, base, *item), candidates))
     kept = [state for state in states if state is not None]
     kept.sort(key=lambda state: (-state.ahead, state.name))
     return kept
 
 
-def first_commit_at(commits: Sequence[Commit]) -> Optional[datetime]:
+def first_commit_at(commits: Sequence[Commit]) -> datetime | None:
     return min((commit.authored_at for commit in commits), default=None)

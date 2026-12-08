@@ -1,20 +1,21 @@
 [build-system]
-requires = ["setuptools>=61"]
+# Pinned on purpose: a build that floats can break without a commit.
+requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "sanad"
-version = "1.0.0"
+version = "1.1.0"
 description = "Audit a git repository: which commits count on a GitHub contribution graph, who authored the rest, and what is stranded on unmerged branches."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
-authors = [{ name = "Youssef Hassan" }]
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Youssef Hassan", email = "yhsn50505@gmail.com" }]
 keywords = ["git", "github", "contributions", "audit", "developer-tools", "cli"]
 classifiers = [
     "Environment :: Console",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
@@ -28,8 +29,44 @@ classifiers = [
 [project.scripts]
 sanad = "sanad.cli:main"
 
+[project.optional-dependencies]
+# Pinned: the same lint and coverage versions the project was verified with.
+dev = ["coverage==7.18.0", "ruff==0.17.6"]
+
 [project.urls]
 Homepage = "https://github.com/youssef50505/sanad"
+Issues = "https://github.com/youssef50505/sanad/issues"
 
 [tool.setuptools.packages.find]
 include = ["sanad*"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 110
+src = ["."]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "RUF", "S"]
+ignore = [
+    # This tool's whole job is running the git binary with fixed arguments.
+    "S603",
+    "S607",
+    # Column widths read better as "%8s" than as an f-string width specifier, and
+    # the terminal table is built from dozens of them.
+    "UP031",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S104"]
+# The dashboard stylesheet is written one rule per line on purpose.
+"sanad/render/html.py" = ["E501"]
+
+[tool.coverage.run]
+source = ["sanad"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+fail_under = 90
+exclude_lines = ["pragma: no cover", "if TYPE_CHECKING:", "raise NotImplementedError"]

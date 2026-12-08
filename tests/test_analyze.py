@@ -33,7 +33,9 @@ class NoreplyLoginTests(unittest.TestCase):
         self.assertEqual(noreply_login("youssef50505@users.noreply.github.com"), "youssef50505")
 
     def test_id_prefixed_noreply_address(self):
-        self.assertEqual(noreply_login("127223595+kerolosmichelle@users.noreply.github.com"), "kerolosmichelle")
+        self.assertEqual(
+            noreply_login("127223595+kerolosmichelle@users.noreply.github.com"), "kerolosmichelle"
+        )
 
     def test_other_addresses(self):
         self.assertIsNone(noreply_login("yhsn50505@gmail.com"))
@@ -110,7 +112,7 @@ class ReportTests(unittest.TestCase):
 
     def test_identities_are_sorted_by_commits(self):
         report = self.report()
-        self.assertEqual([identity.email for identity in report.identities][0], "yhsn50505@gmail.com")
+        self.assertEqual(next(identity.email for identity in report.identities), "yhsn50505@gmail.com")
         verdicts = {identity.email: identity.verdict for identity in report.identities}
         self.assertEqual(verdicts["agent@instinct.com"], VERDICT_UNCOUNTED)
         self.assertEqual(verdicts["yhsn50505@gmail.com"], VERDICT_COUNTS)
@@ -135,8 +137,9 @@ class ReportTests(unittest.TestCase):
         self.assertEqual([identity.email for identity in report.suggestions()], ["agent@instinct.com"])
 
     def test_another_persons_noreply_address_is_not_a_suggestion(self):
-        commits = self.commits + [
-            commit("kerolosmichelle@users.noreply.github.com", "2026-12-04T09:00:00", name="kerolosmichelle")
+        commits = [
+            *self.commits,
+            commit("kerolosmichelle@users.noreply.github.com", "2026-12-04T09:00:00", name="kerolosmichelle"),
         ]
         report = build_report(
             commits=commits,

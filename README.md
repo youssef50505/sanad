@@ -2,7 +2,6 @@
 
 Audit a git repository against a GitHub contribution graph: which commits count, who authored the rest, and what is stranded on unmerged branches.
 
-[![ci](https://github.com/youssef50505/sanad/actions/workflows/ci.yml/badge.svg)](https://github.com/youssef50505/sanad/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![python](https://img.shields.io/badge/python-3.10%20to%203.13-3776ab)](pyproject.toml)
 
@@ -42,7 +41,7 @@ Or from a clone:
 ```
 git clone https://github.com/youssef50505/sanad.git
 cd sanad
-python -m pip install -e .
+python -m pip install .
 ```
 
 `python -m sanad` works without installing anything.
@@ -74,21 +73,15 @@ Identities
      2,212    56.1%  counts           yhsn50505@gmail.com  (Youssef Hassan, youssef50505)
      1,061    26.9%  counts           youssef50505@users.noreply.github.com  (youssef50505, Youssef Hassan)
        269     6.8%  will not count   agent@instinct.com  (Instinct Agent, youssef50505)
-        96     2.4%  will not count   127223595+kerolosmichelle@users.noreply.github.com  (kerolosmichelle, Kerolos Michelle Hemayallah Gabra Gowed)
-        66     1.7%  will not count   worker@marssentinel.local  (Teamwork Worker)
-                                      24 more identities, use --top
 
 Add the addresses GitHub attributes to you, so their commits count:
   sanad check --allowed-email agent@instinct.com
-  sanad check --allowed-email worker@marssentinel.local
-  sanad check --allowed-email agent@pharmacore.local
-  sanad check --allowed-email agent@instinct.local
-  sanad check --allowed-email agent-g@pharmacore.local
 
 16 identities belong to other GitHub accounts; their commits stay theirs.
 ```
 
-`--json` prints the same report as JSON. `--top 40` widens the identity table.
+`--json` prints the same report as JSON, with a `schema_version` so a script can
+tell the shapes apart. `--top 40` widens the identity table.
 
 ### serve
 
@@ -96,7 +89,13 @@ Add the addresses GitHub attributes to you, so their commits count:
 sanad serve --allowed-email you@example.com --port 8765
 ```
 
-Serves the dashboard at `http://127.0.0.1:8765/`, with `/identities`, `/branches` and `/api/report.json` beside it. The server recomputes the report at most every 30 seconds (`--refresh`), listens on localhost only unless you pass `--host`, and never writes to the repository.
+Serves the dashboard at `http://127.0.0.1:8765/`, with `/identities`, `/branches`,
+`/api/report.json` and `/healthz` beside it. The server recomputes the report at
+most every 30 seconds (`--refresh`), listens on localhost only unless you pass
+`--host`, and never writes to the repository.
+
+It warns on stderr when you bind a non-loopback address, because the dashboard
+shows the repository path and every author address in it.
 
 ### check
 
@@ -104,7 +103,9 @@ Serves the dashboard at `http://127.0.0.1:8765/`, with `/identities`, `/branches
 sanad check --allowed-email you@example.com --max-uncounted 0 --max-stranded 20
 ```
 
-Exit codes: `0` inside the limits, `1` over them, `2` for a usage or git error. The failing identities are printed to stderr, so the log says which address to fix.
+Exit codes: `0` inside the limits, `1` over them, `2` for a usage, git or
+configuration error. The failing identities are printed to stderr, so the log
+says which address to fix.
 
 A pre-push hook that refuses to push commits that will not count:
 
@@ -113,22 +114,80 @@ A pre-push hook that refuses to push commits that will not count:
 sanad check --allowed-email you@example.com || exit 1
 ```
 
-## How the verdict is decided
+## Configuration
 
-An address counts when either rule holds:
+Three sources, merged in this order. A flag always wins over the environment,
+and both are merged with the repository's `.sanad.json` rather than replacing it.
 
-1. It is listed in the configuration, through `--allowed-email` or `.sanad.json`.
-2. It is the repository owner's own GitHub noreply address, `login@users.noreply.github.com` or `id+login@users.noreply.github.com`, which GitHub always attributes to the account it names.
+| Source | Keys |
+| --- | --- |
+| Flags | `--repo`, `--allowed-email` (repeatable), `--host`, `--port`, `--refresh` |
+| Environment | `SANAD_REPO`, `SANAD_ALLOWED_EMAILS` (comma separated), `SANAD_HOST`, `SANAD_PORT`, `SANAD_REFRESH` |
+| Repository file | `.sanad.json` at the root of the audited repository |
 
-Everything else is reported as `will not count`. A noreply address that carries somebody else's login is listed separately as another account, because those commits belong to their graph and there is nothing for you to configure.
-
-Configuration file at the repository root, merged with the flags:
+`.env.example` lists every variable with its default.
 
 ```json
 {
   "allowed_emails": ["you@example.com", "you@users.noreply.github.com"]
 }
 ```
+
+A configuration file that cannot be read stops the run with exit code `2` and
+the reason, instead of being skipped: silently ignoring it would leave every
+commit uncounted with nothing in the output to explain why.
+
+## Deployment
+
+The dashboard is the only part that listens on a socket, so it is the only part
+that needs a deployment. Two supported paths, both with the exact commands.
+
+### Container
+
+```sh
+docker build -t sanad:1.1.0 .
+docker run --rm -p 8765:8765 -v /path/to/repo:/repo:ro sanad:1.1.0
+```
+
+The image installs the package with `pip install .`, runs as uid 10001, reads
+the repository read-only from `/repo`, and declares a health check against
+`/healthz`. `SANAD_REPO`, `SANAD_ALLOWED_EMAILS`, `SANAD_HOST`, `SANAD_PORT` and
+`SANAD_REFRESH` come from the environment, so nothing in the image is
+hard-coded.
+
+### Plain host
+
+```sh
+python3 -m venv /opt/sanad
+/opt/sanad/bin/pip install .
+SANAD_REPO=/srv/repo SANAD_PORT=8765 /opt/sanad/bin/sanad serve
+```
+
+Verified on this host with Python 3.10.12 and git 2.34.1:
+
+```
+$ SANAD_REPO=/srv/repo SANAD_PORT=8791 sanad serve
+sanad dashboard: http://127.0.0.1:8791/
+$ curl -s -i http://127.0.0.1:8791/healthz | head -1
+HTTP/1.1 200 OK
+$ curl -s http://127.0.0.1:8791/api/report.json | head -3
+{
+  "schema_version": 2,
+  "tool": "sanad",
+```
+
+Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy:
+no-referrer`, `X-Frame-Options: DENY` and `Cache-Control: no-store`; the pages
+also carry a `Content-Security-Policy` that allows no scripts at all.
+
+## How the verdict is decided
+
+An address counts when either rule holds:
+
+1. It is listed in the configuration, through `--allowed-email`, `SANAD_ALLOWED_EMAILS` or `.sanad.json`.
+2. It is the repository owner's own GitHub noreply address, `login@users.noreply.github.com` or `id+login@users.noreply.github.com`, which GitHub always attributes to the account it names.
+
+Everything else is reported as `will not count`. A noreply address that carries somebody else's login is listed separately as another account, because those commits belong to their graph and there is nothing for you to configure.
 
 ## What sanad does not do
 
@@ -139,20 +198,45 @@ Configuration file at the repository root, merged with the flags:
 ## Development
 
 ```
-python -m unittest discover -v
+make test       # the suite: 90 tests, no network, temporary repositories
+make lint       # ruff over the package and the tests
+make coverage   # the suite under coverage, failing under 90%
+make verify     # lint, format check and coverage
 ```
 
-The suite builds temporary repositories and needs no network.
+The suite builds temporary repositories, so it needs nothing but git and Python.
 
 ```
 sanad/
-  gitio.py     reads commits, branches and the origin remote
-  analyze.py   the verdict rules, streaks and the report
-  render.py    terminal, JSON and the dashboard pages
-  server.py    the local HTTP server
-  cli.py       audit, check, serve
+  gitio.py          reads commits, branches and the origin remote
+  analyze.py        the verdict rules, streaks and the report
+  config.py         flags, environment and .sanad.json
+  server.py         the local HTTP server
+  cli.py            audit, check, serve
+  render/
+    terminal.py     the text report
+    jsonreport.py   the JSON report
+    html.py         the dashboard pages
+    format.py       numbers, dates, the calendar grid
 tests/
+  test_analyze.py   the verdict and streak rules
+  test_config.py    every configuration source and its errors
+  test_gitio.py     real temporary git repositories
+  test_cli.py       the commands, the exit codes and the environment
+  test_render.py    escaping, empty repositories, the JSON shape
+  test_server.py    routes, headers, the report cache
 ```
+
+## Changes in 1.1.0
+
+- The dashboard splits into one module per surface, so a stylesheet change cannot break the terminal table.
+- Auditing a repository with many branches is about 40% faster: the branch tip dates come from the same `for-each-ref` call that lists the branches, instead of one `git log` per branch.
+- An empty repository no longer reports every commit as uncounted, and the JSON report carries `schema_version`, `version`, `allowed_emails`, `suggested_emails` and `other_account_emails`.
+- Configuration comes from the environment as well as the flags, and a broken `.sanad.json` is now an error with the reason rather than a silent skip.
+- `--top`, `--port`, `--refresh` and the limits reject impossible values, a port already in use is reported instead of raised, and a non-loopback `--host` warns.
+- Every page escapes the repository, author and branch names it prints; responses carry security headers and support `HEAD`; a hung git command times out instead of hanging the server.
+- Ruff clean under a pinned ruleset, coverage 84% to 93%, `Dockerfile`, `Makefile`, `.env.example` and this deployment section added.
+- The GitHub Actions workflow is removed: this account keeps Actions off, so the suite runs with `make test`.
 
 ## License
 

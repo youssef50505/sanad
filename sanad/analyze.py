@@ -6,11 +6,12 @@ behind every verdict unit-testable.
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections import Counter, defaultdict
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from .gitio import BranchState, Commit
 
@@ -20,13 +21,18 @@ VERDICT_UNCOUNTED = "will not count"
 _NOREPLY = re.compile(r"^(?:(\d+)\+)?([A-Za-z0-9._-]+)@users\.noreply\.github\.com$", re.IGNORECASE)
 
 
-def noreply_login(email: str) -> Optional[str]:
+def normalize_email(email: str) -> str:
+    """Lower case and strip, which is how two spellings of one address compare."""
+    return email.strip().lower()
+
+
+def noreply_login(email: str) -> str | None:
     """The GitHub login carried by a users.noreply.github.com address."""
     match = _NOREPLY.match(email.strip())
     return match.group(2) if match else None
 
 
-def counts_on_graph(email: str, allowed_emails: Set[str], owner_login: Optional[str]) -> bool:
+def counts_on_graph(email: str, allowed_emails: Iterable[str], owner_login: str | None) -> bool:
     """Would a commit with this author email land on the owner's contribution graph?
 
     Two ways to qualify:
@@ -36,19 +42,25 @@ def counts_on_graph(email: str, allowed_emails: Set[str], owner_login: Optional[
     2. the address is the owner's own GitHub noreply address, which GitHub always
        attributes to the account it names.
     """
-    candidate = email.strip().lower()
-    if candidate in {address.strip().lower() for address in allowed_emails}:
+    return _counts(normalize_email(email), frozenset(normalize_email(a) for a in allowed_emails), owner_login)
+
+
+def _counts(email: str, allowed: frozenset[str], owner_login: str | None) -> bool:
+    """The same rule as :func:`counts_on_graph`, with the addresses already normalised.
+
+    ``build_report`` calls the verdict once per identity, so it normalises the
+    configuration once instead of rebuilding the set on every call.
+    """
+    if email in allowed:
         return True
-    login = noreply_login(candidate)
-    if login and owner_login and login.lower() == owner_login.lower():
-        return True
-    return False
+    login = noreply_login(email)
+    return bool(login and owner_login and login.lower() == owner_login.lower())
 
 
 @dataclass(frozen=True)
 class Identity:
     email: str
-    names: Tuple[str, ...]
+    names: tuple[str, ...]
     commits: int
     first_seen: datetime
     last_seen: datetime
@@ -67,21 +79,23 @@ class Identity:
 class Report:
     repo: str
     default_branch: str
-    owner_login: Optional[str]
+    owner_login: str | None
     total_commits: int
     counted_commits: int
     uncounted_commits: int
-    identities: List[Identity]
-    days: Dict[date, int]
+    identities: list[Identity]
+    days: dict[date, int]
     current_streak: int
     longest_streak: int
-    busiest_day: Optional[Tuple[date, int]]
-    branches: List[BranchState]
+    busiest_day: tuple[date, int] | None
+    branches: list[BranchState]
     stranded_commits: int
-    allowed_emails: Set[str]
+    allowed_emails: set[str]
     generated_at: datetime
-    first_commit_at: Optional[datetime] = None
-    last_commit_at: Optional[datetime] = None
+    first_commit_at: datetime | None = None
+    last_commit_at: datetime | None = None
+    suggestion_emails: tuple[str, ...] = field(default=())
+    other_account_emails: tuple[str, ...] = field(default=())
 
     @property
     def branch_count(self) -> int:
@@ -91,34 +105,37 @@ class Report:
     def counted_share(self) -> float:
         return (self.counted_commits / self.total_commits) if self.total_commits else 0.0
 
-    def days_sorted(self) -> List[Tuple[date, int]]:
+    @property
+    def uncounted_share(self) -> float:
+        """Share of commits that will not count.
+
+        Computed from the counts, not as ``1 - counted_share``: an empty branch
+        would otherwise report every commit as uncounted.
+        """
+        return (self.uncounted_commits / self.total_commits) if self.total_commits else 0.0
+
+    def days_sorted(self) -> list[tuple[date, int]]:
         return sorted(self.days.items())
 
     def streak_of_counted_days(self) -> int:
         return self.current_streak
 
-    def suggestions(self) -> List[Identity]:
+    def suggestions(self) -> list[Identity]:
         """Uncounted identities worth adding to the configuration, biggest first.
 
         Another person's GitHub noreply address is left out: that commit belongs
         to their account, not this one, so there is nothing to configure.
         """
-        candidates = []
-        for identity in self.identities:
-            if identity.counts:
-                continue
-            login = noreply_login(identity.email)
-            if login and self.owner_login and login.lower() != self.owner_login.lower():
-                continue
-            candidates.append(identity)
-        return candidates
+        wanted = set(self.suggestion_emails)
+        return [identity for identity in self.identities if identity.email in wanted]
 
-    def other_accounts(self) -> List[Identity]:
+    def other_accounts(self) -> list[Identity]:
         """Uncounted identities that belong to somebody else's GitHub account."""
-        return [identity for identity in self.identities if not identity.counts and identity not in self.suggestions()]
+        wanted = set(self.other_account_emails)
+        return [identity for identity in self.identities if identity.email in wanted]
 
 
-def streaks(days: Dict[date, int], today: date) -> Tuple[int, int]:
+def streaks(days: dict[date, int], today: date) -> tuple[int, int]:
     """(current, longest) streak of days with at least one commit.
 
     The current streak still counts when today has no commits yet, which is how
@@ -130,7 +147,7 @@ def streaks(days: Dict[date, int], today: date) -> Tuple[int, int]:
 
     longest = 1
     run = 1
-    for previous, current in zip(active, active[1:]):
+    for previous, current in itertools.pairwise(active):
         if current - previous == timedelta(days=1):
             run += 1
             longest = max(longest, run)
@@ -152,19 +169,20 @@ def build_report(
     branches: Sequence[BranchState],
     repo: str,
     default_branch: str,
-    owner_login: Optional[str],
+    owner_login: str | None,
     allowed_emails: Iterable[str],
-    generated_at: Optional[datetime] = None,
+    generated_at: datetime | None = None,
 ) -> Report:
     """Assemble the audit report from a commit list and a branch backlog."""
-    allowed: Set[str] = {address.strip().lower() for address in allowed_emails if address.strip()}
+    allowed: set[str] = {normalize_email(address) for address in allowed_emails if address.strip()}
+    frozen = frozenset(allowed)
     generated_at = generated_at or datetime.now().astimezone()
 
-    per_email: Dict[str, List[Commit]] = defaultdict(list)
+    per_email: dict[str, list[Commit]] = defaultdict(list)
     for commit in commits:
         per_email[commit.author_email].append(commit)
 
-    identities: List[Identity] = []
+    identities: list[Identity] = []
     for email, group in per_email.items():
         names = Counter(commit.author_name for commit in group)
         identities.append(
@@ -174,12 +192,23 @@ def build_report(
                 commits=len(group),
                 first_seen=min(commit.authored_at for commit in group),
                 last_seen=max(commit.authored_at for commit in group),
-                counts=counts_on_graph(email, allowed, owner_login),
+                counts=_counts(email, frozen, owner_login),
             )
         )
     identities.sort(key=lambda identity: (-identity.commits, identity.email))
 
-    days: Dict[date, int] = defaultdict(int)
+    suggestions: list[str] = []
+    others: list[str] = []
+    for identity in identities:
+        if identity.counts:
+            continue
+        login = noreply_login(identity.email)
+        if login and owner_login and login.lower() != owner_login.lower():
+            others.append(identity.email)
+        else:
+            suggestions.append(identity.email)
+
+    days: dict[date, int] = defaultdict(int)
     for identity in identities:
         if not identity.counts:
             continue
@@ -211,4 +240,6 @@ def build_report(
         generated_at=generated_at,
         first_commit_at=min((commit.authored_at for commit in commits), default=None),
         last_commit_at=max((commit.authored_at for commit in commits), default=None),
+        suggestion_emails=tuple(suggestions),
+        other_account_emails=tuple(others),
     )
